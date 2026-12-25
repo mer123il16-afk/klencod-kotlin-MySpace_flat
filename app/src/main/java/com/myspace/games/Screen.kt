@@ -44,6 +44,14 @@ object Screen {
         return orient(physical, newShort, min(newLong, long))
     }
 
+    /** تصغير الدقة بنفس النسبة حتى يخف الحمل على المعالج الرسومي. */
+    fun scale(size: Size, percent: Int): Size {
+        val p = percent.coerceIn(60, 100)
+        val w = size.width * p / 100
+        val h = size.height * p / 100
+        return Size(w - w % 2, h - h % 2)
+    }
+
     fun density(physical: Int, percent: Int): Int = physical * percent.coerceIn(70, 130) / 100
 
     private fun orient(physical: Size, short: Int, long: Int): Size {

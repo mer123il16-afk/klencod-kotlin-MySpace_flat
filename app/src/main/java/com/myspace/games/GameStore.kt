@@ -14,14 +14,31 @@ data class GameConfig(
     val shape: Int = 0,
     val color: Int = 0,
     val size: Int = 24,
-    val dnd: Boolean = false
+    val dnd: Boolean = false,
+    val maxHz: Boolean = false,
+    val clean: Boolean = false,
+    val perf: Int = 0,
+    val focus: Boolean = false
 )
+
+data class Stats(val seconds: Long, val sessions: Int, val lastPlayed: Long, val favorite: Boolean)
 
 val MODE_NAMES = listOf("الأصلي", "16:10", "3:2", "4:3 (آيباد)")
 val MODE_RATIOS = listOf(0.0, 1.6, 1.5, 4.0 / 3)
 
+val PERF_NAMES = listOf("متوقف", "خفيف 85%", "متوسط 75%", "قوي 60%")
+val PERF_PERCENTS = listOf(100, 85, 75, 60)
+
+val ACCENT_NAMES = listOf("أحمر", "أزرق", "أخضر", "بنفسجي", "برتقالي")
+val ACCENTS = intArrayOf(
+    0xFFE0202A.toInt(), 0xFF2F7BFF.toInt(), 0xFF17A96B.toInt(),
+    0xFF8B5CF6.toInt(), 0xFFF2771A.toInt()
+)
+
 class GameStore(private val context: Context) {
     val prefs = context.getSharedPreferences("games", Context.MODE_PRIVATE)
+
+    fun accent(): Int = ACCENTS[prefs.getInt("accent", 0).coerceIn(0, ACCENTS.size - 1)]
 
     fun saved(): Set<String> = prefs.getStringSet("list", emptySet())!!.toSet()
 
@@ -36,7 +53,11 @@ class GameStore(private val context: Context) {
         prefs.getInt("shape_$pkg", 0),
         prefs.getInt("color_$pkg", 0),
         prefs.getInt("size_$pkg", 24),
-        prefs.getBoolean("dnd_$pkg", false)
+        prefs.getBoolean("dnd_$pkg", false),
+        prefs.getBoolean("hz_$pkg", false),
+        prefs.getBoolean("clean_$pkg", false),
+        prefs.getInt("perf_$pkg", 0),
+        prefs.getBoolean("focus_$pkg", false)
     )
 
     fun save(pkg: String, c: GameConfig) = prefs.edit()
@@ -47,7 +68,35 @@ class GameStore(private val context: Context) {
         .putInt("color_$pkg", c.color)
         .putInt("size_$pkg", c.size)
         .putBoolean("dnd_$pkg", c.dnd)
+        .putBoolean("hz_$pkg", c.maxHz)
+        .putBoolean("clean_$pkg", c.clean)
+        .putInt("perf_$pkg", c.perf)
+        .putBoolean("focus_$pkg", c.focus)
         .apply()
+
+    fun stats(pkg: String) = Stats(
+        prefs.getLong("time_$pkg", 0),
+        prefs.getInt("count_$pkg", 0),
+        prefs.getLong("last_$pkg", 0),
+        prefs.getBoolean("fav_$pkg", false)
+    )
+
+    fun startSession(pkg: String) = prefs.edit()
+        .putInt("count_$pkg", prefs.getInt("count_$pkg", 0) + 1)
+        .putLong("last_$pkg", System.currentTimeMillis())
+        .apply()
+
+    fun addTime(pkg: String, seconds: Long) = prefs.edit()
+        .putLong("time_$pkg", prefs.getLong("time_$pkg", 0) + seconds)
+        .apply()
+
+    fun toggleFavorite(pkg: String) = prefs.edit()
+        .putBoolean("fav_$pkg", !prefs.getBoolean("fav_$pkg", false))
+        .apply()
+
+    fun cover(pkg: String): String? = prefs.getString("cover_$pkg", null)
+
+    fun setCover(pkg: String, uri: String) = prefs.edit().putString("cover_$pkg", uri).apply()
 
     fun installedApps(): List<AppInfo> {
         val pm = context.packageManager

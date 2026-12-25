@@ -19,6 +19,11 @@ class ScreenTest {
         assertEquals(Size(1080, 2400), Screen.custom(phone, 500, 500))
     }
 
+    @Test fun scaleKeepsShape() {
+        assertEquals(Size(810, 1800), Screen.scale(phone, 75))
+        assertEquals(Size(648, 1440), Screen.scale(phone, 10))
+    }
+
     @Test fun densityIsClamped() {
         assertEquals(280, Screen.density(400, 10))
         assertEquals(520, Screen.density(400, 900))

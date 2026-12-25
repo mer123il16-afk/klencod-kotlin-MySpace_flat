@@ -19,7 +19,9 @@ object Restore {
                     .putString("density", Screen.parseDensity(out, "Override")?.toString() ?: "reset")
                     .apply()
             }
-            val densityCommand = if (density != null) "; wm density $density" else ""
+            // بدون كثافة محددة نرجع للكثافة الأصلية حتى ما تبقى كثافة تجربة سابقة
+            val original = prefs(c).getString("density", "reset")
+            val densityCommand = "; wm density ${density ?: original}"
             Shell.run("wm size $size$densityCommand", done)
         }
     }
@@ -41,6 +43,18 @@ object Restore {
             val p = prefs(c)
             if (!p.contains("s_$key")) p.edit().putString("s_$key", old).apply()
             Shell.run("settings put system $key $value", done)
+        }
+    }
+
+    fun changed(c: Context, key: String) = prefs(c).contains("s_$key")
+
+    /** يرجع إعداد نظام واحد لقيمته الأولى. */
+    fun undo(c: Context, key: String, done: (Boolean) -> Unit = {}) {
+        val old = prefs(c).getString("s_$key", null) ?: return done(true)
+        val command = if (old == "null") "settings delete system $key" else "settings put system $key $old"
+        Shell.run(command) { ok, _ ->
+            if (ok) prefs(c).edit().remove("s_$key").apply()
+            done(ok)
         }
     }
 

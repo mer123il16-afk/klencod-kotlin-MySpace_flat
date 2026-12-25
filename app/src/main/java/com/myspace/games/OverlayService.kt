@@ -50,6 +50,8 @@ class OverlayService : Service() {
 
     private var bubble: View? = null
     private var crosshair: View? = null
+    private var hud: TextView? = null
+    private var unsaved = 0L
     private var confirm: View? = null
     private var panel: Panel? = null
     private var startedAt = 0L
@@ -67,6 +69,7 @@ class OverlayService : Service() {
         super.onCreate()
         running = true
         store = GameStore(this)
+        accentColor = store.accent()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         foreground()
     }
@@ -87,7 +90,10 @@ class OverlayService : Service() {
     }
 
     private fun start(game: String) {
+        flushTime()
+        accentColor = store.accent()
         pkg = game
+        store.startSession(game)
         config = store.config(game)
         kept = null
         suspended = false
@@ -97,8 +103,14 @@ class OverlayService : Service() {
         lastBreak = startedAt
         showBubble()
         showCrosshair()
+        showHud()
         if (config.dnd) setDnd(true)
-        if (config.mode != 0 && Shell.ready()) applyMode(config.mode)
+        if (config.maxHz && Shell.ready()) Tools.rates(this).lastOrNull()?.let { Tools.setRate(this, it) }
+        if (Shell.ready()) {
+            if (config.focus) Tools.focus(this, pkg) { toast(it) }
+            else if (config.clean) Tools.clean(this) { toast(it) }
+        }
+        if ((config.mode != 0 || config.perf != 0) && Shell.ready()) applyScreen(config.mode, config.perf)
         handler.removeCallbacks(tick)
         handler.post(tick)
     }
@@ -122,7 +134,7 @@ class OverlayService : Service() {
         val size = dp(store.prefs.getInt("bubble_size", 48))
         val view = label("🎮", 20f)
         view.gravity = Gravity.CENTER
-        view.background = rounded(RED, 100)
+        view.background = rounded(accentColor, 100, 0x88FFFFFF.toInt())
         view.alpha = store.prefs.getInt("bubble_alpha", 80) / 100f
         val p = params(size, size)
         p.gravity = Gravity.TOP or Gravity.LEFT
@@ -167,6 +179,56 @@ class OverlayService : Service() {
         bubble = view
     }
 
+    /** شريط قراءات صغير ينسحب فوق اللعبة. */
+    fun showHud() {
+        remove(hud)
+        hud = null
+        if (suspended || !store.prefs.getBoolean("hud", false)) return
+        val view = label(hudText(), 11f)
+        view.background = rounded(0xAA000000.toInt(), 8, accentColor)
+        view.setPadding(dp(8), dp(3), dp(8), dp(3))
+        val p = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT)
+        p.gravity = Gravity.TOP or Gravity.LEFT
+        p.x = store.prefs.getInt("hud_x", dp(120))
+        p.y = store.prefs.getInt("hud_y", dp(4))
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        view.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = p.x
+                    startY = p.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    p.x = startX + (event.rawX - downX).toInt()
+                    p.y = startY + (event.rawY - downY).toInt()
+                    wm.updateViewLayout(v, p)
+                }
+                MotionEvent.ACTION_UP ->
+                    store.prefs.edit().putInt("hud_x", p.x).putInt("hud_y", p.y).apply()
+            }
+            true
+        }
+        wm.addView(view, p)
+        hud = view
+    }
+
+    private fun hudText(): String {
+        val battery = Tools.battery(this)
+        val pingText = ping?.let { "${it}ms" } ?: "--"
+        return "RAM ${Tools.memory(this).percent}%  •  ${battery.temp}°  •  " +
+            "$pingText  •  ${Math.round(Tools.display(this).refreshRate)}Hz"
+    }
+
+    private fun flushTime() {
+        if (pkg.isNotEmpty() && unsaved > 0) store.addTime(pkg, unsaved)
+        unsaved = 0
+    }
+
     private fun openPanel() {
         if (panel != null) return
         panel = Panel(this).also { it.show() }
@@ -198,16 +260,36 @@ class OverlayService : Service() {
 
     // ---------- المنظور ----------
 
-    fun applyMode(mode: Int) {
-        if (mode == 0) {
+    /** المنظور ووضع السلاسة يتطبقون سوا. */
+    fun applyScreen(mode: Int, perf: Int) {
+        if (mode == 0 && perf == 0) {
             kept = null
-            update(config.copy(mode = 0))
+            update(config.copy(mode = 0, perf = 0))
             Restore.screen(this) { if (!it) toast("ما كدرت أرجع الشاشة") }
             return
         }
-        withPhysical { size, _ ->
-            tryScreen(Screen.preset(size, MODE_RATIOS[mode]), null) { update(config.copy(mode = mode)) }
+        withPhysical { physical, dpi ->
+            val shaped = if (mode == 0) physical else Screen.preset(physical, MODE_RATIOS[mode])
+            val percent = PERF_PERCENTS[perf]
+            val density = if (perf == 0) null else dpi * percent / 100
+            tryScreen(Screen.scale(shaped, percent), density) {
+                update(config.copy(mode = mode, perf = perf))
+            }
         }
+    }
+
+    /** يوقف كل ميزة شغالة ويرجع الموبايل مثل ما كان. */
+    fun allOff() {
+        handler.removeCallbacks(revert)
+        remove(confirm)
+        confirm = null
+        kept = null
+        if (recording) toggleRecording()
+        setDnd(false)
+        store.prefs.edit().putBoolean("hud", false).apply()
+        showHud()
+        update(config.copy(mode = 0, perf = 0, crosshair = false, dnd = false, maxHz = false, clean = false, focus = false))
+        Restore.all(this) { toast(if (it) "توقفت كل الميزات" else "بعض الإعدادات ما رجعت، تأكد من Shizuku") }
     }
 
     fun withPhysical(block: (Size, Int) -> Unit) {
@@ -280,10 +362,12 @@ class OverlayService : Service() {
     fun screenshot() {
         closePanel()
         bubble?.visibility = View.GONE
+        hud?.visibility = View.GONE
         val file = "/sdcard/Pictures/MySpace_${System.currentTimeMillis()}.png"
         handler.postDelayed({
             Shell.run("screencap -p $file") { ok, out ->
                 bubble?.visibility = View.VISIBLE
+                hud?.visibility = View.VISIBLE
                 if (ok) scan(file)
                 toast(if (ok) "انحفظت اللقطة بمجلد Pictures" else "فشلت اللقطة: $out")
             }
@@ -310,20 +394,6 @@ class OverlayService : Service() {
         Shell.run("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$file")
 
     // ---------- القراءات ----------
-
-    fun memory(): Int {
-        val info = ActivityManager.MemoryInfo()
-        (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
-        return ((info.totalMem - info.availMem) * 100 / info.totalMem).toInt()
-    }
-
-    fun battery(): String {
-        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return "--"
-        val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 /
-            i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-        val temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0
-        return "$level% • $temp°C"
-    }
 
     fun playMinutes() = ((SystemClock.elapsedRealtime() - startedAt) / 60000).toInt()
 
@@ -365,6 +435,8 @@ class OverlayService : Service() {
                     suspended = false
                     bubble?.visibility = View.VISIBLE
                     showCrosshair()
+                    showHud()
+                    if (config.dnd) setDnd(true)
                     kept?.let { (size, density) -> Restore.apply(this, size, density) { _, _ -> } }
                 }
             } else if (seenGame && !suspended && ++away >= 2) {
@@ -372,6 +444,8 @@ class OverlayService : Service() {
                 closePanel()
                 bubble?.visibility = View.GONE
                 showCrosshair()
+                showHud()
+                flushTime()
                 Restore.screen(this)
                 if (config.dnd) setDnd(false)
             }
@@ -392,6 +466,9 @@ class OverlayService : Service() {
                 lastBreak = SystemClock.elapsedRealtime()
                 toast("صارلك $minutes دقيقة تلعب، خذ استراحة")
             }
+            if (!suspended) unsaved++
+            if (unsaved >= 10) flushTime()
+            hud?.text = hudText()
             panel?.refresh()
             ticks++
             handler.postDelayed(this, 1000)
@@ -431,6 +508,7 @@ class OverlayService : Service() {
     fun finish() {
         handler.removeCallbacks(tick)
         handler.removeCallbacks(revert)
+        flushTime()
         if (recording) toggleRecording()
         if (config.dnd) setDnd(false)
         closePanel()
@@ -438,6 +516,8 @@ class OverlayService : Service() {
         confirm = null
         remove(bubble)
         remove(crosshair)
+        remove(hud)
+        hud = null
         Restore.all(this) { ok ->
             if (!ok) toast("الشاشة بعدها متغيرة: شغّل Shizuku واضغط استرجاع")
             stopSelf()
@@ -453,6 +533,7 @@ class OverlayService : Service() {
         remove(confirm)
         remove(bubble)
         remove(crosshair)
+        remove(hud)
         super.onDestroy()
     }
 }

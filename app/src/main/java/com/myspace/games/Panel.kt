@@ -1,6 +1,8 @@
 package com.myspace.games
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.view.Gravity
 import android.view.View
@@ -18,8 +20,10 @@ private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 /** لوحة التحكم: أدوات يسار، أزرار سريعة يمين، والمحتوى بالوسط. */
 class Panel(private val s: OverlayService) {
     private val tabs = listOf("المنظور", "التصويب", "معلومات", "إعدادات", "مساعدة")
+    private val tabIcons = listOf("screen", "target", "info", "gear", "help")
     private var tab = 0
     private var help = ""
+    private var focusAsked = false
 
     private val root = FrameLayout(s)
     private val center = column()
@@ -40,7 +44,7 @@ class Panel(private val s: OverlayService) {
         box.isClickable = true
 
         val top = row()
-        addWeighted(top, s.tile("رجوع") { s.closePanel() })
+        addWeighted(top, s.tile("رجوع ✕") { s.closePanel() })
         addWeighted(top, s.tile("الرئيسية") {
             s.closePanel()
             s.startActivity(
@@ -73,7 +77,7 @@ class Panel(private val s: OverlayService) {
 
     fun refresh() {
         cpu.percent = s.cpu
-        mem.percent = s.memory()
+        mem.percent = Tools.memory(s).percent
         if (tab == 2) info?.text = infoText()
     }
 
@@ -85,7 +89,9 @@ class Panel(private val s: OverlayService) {
 
     private fun build() {
         leftList.removeAllViews()
-        tabs.forEachIndexed { i, name -> add(leftList, s.tile(name, active = i == tab) { open(i) }) }
+        tabs.forEachIndexed { i, name ->
+            add(leftList, s.tile(name, active = i == tab, icon = tabIcons[i]) { open(i) })
+        }
         buildQuick()
         center.removeAllViews()
         info = null
@@ -109,48 +115,100 @@ class Panel(private val s: OverlayService) {
             if (shizuku) action() else explain("هذا الزر يحتاج Shizuku. فعّله من الشاشة الرئيسية.")
         }
         val dnd = s.config.dnd
+        val hud = s.store.prefs.getBoolean("hud", false)
         add(rightGrid, pair(
-            s.tile("منع الإشعارات", active = dnd) {
+            s.tile("منع الإشعارات", active = dnd, icon = "bell") {
                 if (s.setDnd(!dnd)) {
                     s.update(s.config.copy(dnd = !dnd))
                     build()
                 } else explain("امنح صلاحية عدم الإزعاج من الشاشة الرئيسية.")
             },
-            s.tile("استرجاع الشاشة") {
-                Restore.all(s) { s.toast(if (it) "رجعت الشاشة" else "فشل الاسترجاع") }
-                s.update(s.config.copy(mode = 0))
+            s.tile("شريط القراءات", active = hud, icon = "gauge") {
+                s.store.prefs.edit().putBoolean("hud", !hud).apply()
+                s.showHud()
                 build()
             }
         ))
         add(rightGrid, pair(
-            s.tile("لقطة شاشة", enabled = shizuku) { s.screenshot() },
-            s.tile(if (s.recording) "أوقف التسجيل" else "تسجيل", active = s.recording, enabled = shizuku) {
-                s.toggleRecording()
-            }
+            s.tile("لقطة شاشة", enabled = shizuku, icon = "camera") { s.screenshot() },
+            s.tile(
+                if (s.recording) "أوقف التسجيل" else "تسجيل",
+                active = s.recording, enabled = shizuku, icon = "record"
+            ) { s.toggleRecording() }
         ))
         add(rightGrid, pair(
-            s.tile("قفل التدوير") {
-                needs {
-                    Restore.setting(s, "accelerometer_rotation", "0") { ok, out ->
-                        s.toast(if (ok) "انقفل التدوير" else out)
-                    }
-                }
+            s.tile(
+                "قفل التدوير",
+                active = Restore.changed(s, "accelerometer_rotation"), icon = "lock"
+            ) { needs { flip("accelerometer_rotation") } },
+            s.tile(
+                "سطوع يدوي",
+                active = Restore.changed(s, "screen_brightness_mode"), icon = "sun"
+            ) { needs { flip("screen_brightness_mode") } }
+        ))
+        add(rightGrid, pair(
+            s.tile("تنظيف الخلفية", enabled = shizuku, icon = "broom") {
+                Tools.clean(s) { s.toast(it) }
             },
-            s.tile("إيقاف السطوع التلقائي") {
-                needs {
-                    Restore.setting(s, "screen_brightness_mode", "0") { ok, out ->
-                        s.toast(if (ok) "توقف السطوع التلقائي" else out)
-                    }
-                }
-            }
-        ))
-        add(rightGrid, pair(
-            s.tile("علامة التصويب", active = s.config.crosshair) {
+            s.tile("علامة التصويب", active = s.config.crosshair, icon = "target") {
                 s.update(s.config.copy(crosshair = !s.config.crosshair))
                 build()
-            },
-            s.tile("إغلاق الدائرة") { s.finish() }
+            }
         ))
+        add(rightGrid, pair(
+            s.tile("استرجاع الشاشة", icon = "refresh") {
+                Restore.all(s) { s.toast(if (it) "رجعت الشاشة" else "فشل الاسترجاع") }
+                s.update(s.config.copy(mode = 0, perf = 0))
+                build()
+            },
+            s.tile("إغلاق الدائرة", icon = "power") { s.finish() }
+        ))
+        add(rightGrid, s.tile(
+            if (focusAsked) "اضغط مرة ثانية للتأكيد" else "🎯 وضع التركيز",
+            active = focusAsked, enabled = shizuku
+        ) {
+            if (focusAsked) {
+                focusAsked = false
+                Tools.focus(s, s.pkg) { s.toast(it) }
+                build()
+            } else {
+                focusAsked = true
+                explain("ينهي تطبيقاتك كلها: ما توصلك رسائلها، وتتلغي منبهاتها، لحد ما تفتحها.")
+            }
+        })
+        add(rightGrid, s.tile("⛔ إيقاف كل الميزات") {
+            s.allOff()
+            build()
+        })
+        volume()
+    }
+
+    /** ضغطة تشغل الإعداد وضغطة ثانية ترجعه. */
+    private fun flip(key: String) {
+        if (Restore.changed(s, key)) Restore.undo(s, key) { build() }
+        else Restore.setting(s, key, "0") { ok, out ->
+            if (!ok) s.toast(out)
+            build()
+        }
+    }
+
+    private fun volume() {
+        val audio = s.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val text = s.label("صوت اللعبة")
+        val bar = SeekBar(s)
+        bar.max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        bar.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) audio.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        rightGrid.addView(text)
+        rightGrid.addView(bar)
     }
 
     private fun screenTab() {
@@ -168,8 +226,15 @@ class Panel(private val s: OverlayService) {
             })
             return
         }
+        heading("وضع السلاسة", "يقلل دقة الشاشة حتى يخف الحمل. الصورة تصير أنعم شوية. سد اللعبة وافتحها بعده.")
+        PERF_NAMES.forEachIndexed { i, name ->
+            add(center, s.tile(name, active = s.config.perf == i, enabled = shizuku) {
+                s.applyScreen(s.config.mode, i)
+            })
+        }
+        heading("شكل المنظور", "4:3 يشبه شاشة الآيباد.")
         MODE_NAMES.forEachIndexed { i, name ->
-            add(center, s.tile(name, active = s.config.mode == i, enabled = shizuku) { s.applyMode(i) })
+            add(center, s.tile(name, active = s.config.mode == i, enabled = shizuku) { s.applyScreen(i, s.config.perf) })
         }
         if (!s.store.prefs.getBoolean("advanced", false)) return
 
@@ -207,18 +272,16 @@ class Panel(private val s: OverlayService) {
     }
 
     private fun infoText(): String {
-        val rate = display().refreshRate.toInt()
+        val rate = Math.round(Tools.display(s).refreshRate)
+        val battery = Tools.battery(s)
         val pingText = s.ping?.let { "$it ms" } ?: "--"
-        return "البطارية: ${s.battery()}\n" +
+        return "البطارية: ${battery.level}% • ${battery.temp}°C\n" +
             "وقت اللعب: ${s.playMinutes()} دقيقة\n" +
             "تحديث الشاشة: ${rate}Hz\n" +
             "البنج (إلى 1.1.1.1، مو سيرفر اللعبة): $pingText\n" +
             "المعالج: ${s.cpu?.let { "$it%" } ?: "غير متاح"}\n" +
             "FPS اللعبة: غير متاح، أندرويد ما يعطي قراءة موثوقة بكل الأجهزة"
     }
-
-    @Suppress("DEPRECATION")
-    private fun display() = s.wm.defaultDisplay
 
     private fun settingsTab() {
         val prefs = s.store.prefs
@@ -232,15 +295,14 @@ class Panel(private val s: OverlayService) {
             s.showBubble()
         }
         heading("نسبة التحديث", "تظهر النسب التي تدعمها شاشتك فقط. بعض الأجهزة تتجاهل الطلب.")
-        val rates = display().supportedModes.map { it.refreshRate.toInt() }.distinct().sorted()
+        val rates = Tools.rates(s)
         if (rates.size < 2) center.addView(s.label("غير متاح: شاشتك بنسبة واحدة"))
-        else rates.forEach { rate ->
+        else add(center, s.tile("تلقائي (إيقاف)", enabled = Shell.ready()) {
+            Restore.undo(s, "peak_refresh_rate") { Restore.undo(s, "min_refresh_rate") }
+        })
+        if (rates.size >= 2) rates.forEach { rate ->
             add(center, s.tile("${rate}Hz", enabled = Shell.ready()) {
-                Restore.setting(s, "peak_refresh_rate", "$rate") { _, _ ->
-                    Restore.setting(s, "min_refresh_rate", "$rate") { ok, out ->
-                        s.toast(if (ok) "انطلبت ${rate}Hz" else out)
-                    }
-                }
+                Tools.setRate(s, rate) { s.toast(if (it) "انطلبت ${rate}Hz" else "الجهاز رفض") }
             })
         }
     }
@@ -265,7 +327,7 @@ class Panel(private val s: OverlayService) {
 
     private fun heading(title: String, explanation: String) {
         val line = row()
-        line.addView(s.label(title, 15f, RED), LinearLayout.LayoutParams(0, WRAP, 1f))
+        line.addView(s.label(title, 15f, accentColor), LinearLayout.LayoutParams(0, WRAP, 1f))
         line.addView(s.tile("؟") { explain(explanation) })
         center.addView(line)
     }
