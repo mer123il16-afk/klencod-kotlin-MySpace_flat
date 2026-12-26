@@ -101,7 +101,7 @@ fun Context.homeView(go: (Int) -> Unit): View {
     val records = getSharedPreferences("train", Context.MODE_PRIVATE)
     val score = Rank.points(records.getInt("aim", 0), records.getInt("reaction", 0), records.getInt("track", 0))
     root.row(
-        tile("ألعابي", icon = "screen") { go(1) },
+        tile("ألعابي", icon = "screen") { go(0) },
         tile("ساحة التدريب\n${Rank.title(score)}", icon = "target") { go(2) }
     )
     root.row(

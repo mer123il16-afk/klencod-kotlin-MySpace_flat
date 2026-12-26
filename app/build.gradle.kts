@@ -12,8 +12,8 @@ android {
         applicationId = "com.myspace.games"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "6.1"
+        versionCode = 26
+        versionName = "6.5"
     }
 
     // مفتاح تجريبي ثابت حتى تتحدث النسخ الجديدة فوق القديمة

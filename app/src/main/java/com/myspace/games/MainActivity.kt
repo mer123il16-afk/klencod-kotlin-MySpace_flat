@@ -1,5 +1,6 @@
 package com.myspace.games
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -123,34 +124,51 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
 
     BackHandler(enabled = page != 0) { page = 0 }
 
-    val tabs = listOf(
-        "الرئيسية" to 0, "ألعابي" to 1, "التدريب" to 2, "سجلي" to 3,
-        "الأدوات" to 4, "الصلاحيات" to 6, "الإعدادات" to 7
+    // أيقونات الشريط القديم، والأقسام الجديدة أزرار بجانبها
+    val icons = listOf(
+        Triple("الألعاب", Icons.Filled.Home, 0),
+        Triple("الجهاز", Icons.Filled.Info, 5),
+        Triple("الصلاحيات", Icons.Filled.Build, 6),
+        Triple("الإعدادات", Icons.Filled.SettingsIcon, 7),
+        Triple("القياسات", Icons.Filled.Menu, 8)
     )
+    val sections = listOf("التحسين" to 10, "التعزيز" to 1, "التدريب" to 2, "سجلي" to 3, "الأدوات" to 4)
 
-    Row(Modifier.fillMaxSize()) {
-        // القائمة الجانبية
-        Column(
-            Modifier.width(104.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+    Column(Modifier.fillMaxSize()) {
+        // شريط علوي صغير حتى تاخذ الأغلفة الشاشة كلها
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Z ZONE", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-            tabs.forEach { (name, id) ->
-                FilledTonalButton(
-                    onClick = { page = id },
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(2.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (page == id) MaterialTheme.colorScheme.primary else Color(0xFF1D1F29),
-                        contentColor = Color.White
-                    )
-                ) { Text(name, fontSize = 13.sp) }
+            Text("Z ZONE", fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                sections.forEach { (name, id) ->
+                    TextButton(onClick = { page = id }) {
+                        Text(
+                            name, fontSize = 13.sp,
+                            color = if (page == id) MaterialTheme.colorScheme.primary else Color.LightGray
+                        )
+                    }
+                }
             }
-            ShizukuChip(refresh)
+            icons.forEach { (name, icon, id) ->
+                IconButton(onClick = { page = id }) {
+                    Icon(
+                        icon, contentDescription = name,
+                        tint = if (page == id) MaterialTheme.colorScheme.primary else Color.LightGray
+                    )
+                }
+            }
+            ShizukuChip(refresh) { page = 11 }
+            val battery = remember(refresh, page) { Tools.battery(context) }
+            Text("${battery.level}%", fontSize = 12.sp, color = Color.LightGray)
         }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             when (page) {
-                1 -> LibraryScreen(refresh, store) {
+                0 -> LibraryScreen(refresh, store) {
                     toast(context, "امنح صلاحية الظهور فوق التطبيقات أولاً")
                     page = 6
                 }
@@ -162,6 +180,8 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
                 7 -> SettingsScreen(store, onThemeChanged)
                 8 -> SizesScreen(store)
                 9 -> AndroidView(modifier = Modifier.fillMaxSize(), factory = { it.pullsView() })
+                10 -> AndroidView(modifier = Modifier.fillMaxSize(), factory = { it.boostView() })
+                11 -> AndroidView(modifier = Modifier.fillMaxSize(), factory = { it.shizukuView() })
                 else -> {
                     // شاشات أندرويد العادية، تنبني من جديد كل ما نفتحها
                     var version by remember { mutableIntStateOf(0) }
@@ -184,20 +204,11 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
 
 /** حالة Shizuku بالشريط العلوي، والضغط يشغل أو يطلب السماح. */
 @Composable
-private fun ShizukuChip(refresh: Int) {
-    val context = LocalContext.current
+private fun ShizukuChip(refresh: Int, open: () -> Unit) {
     val ready = remember(refresh) { Shell.ready() }
-    TextButton(onClick = {
-        if (ready) toast(context, "Shizuku شغال")
-        else if (Shell.running()) Shell.requestPermission()
-        else {
-            val app = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-            if (app != null) context.startActivity(app)
-            else toast(context, "نزّل Shizuku أولاً من Google Play")
-        }
-    }) {
+    TextButton(onClick = open) {
         Text(
-            if (ready) "● Shizuku" else "○ شغّل Shizuku",
+            if (ready) "● Shizuku" else "○ فعّل Shizuku",
             color = if (ready) Color(0xFF55CC77) else Color(0xFFFFCC66),
             fontSize = 12.sp
         )

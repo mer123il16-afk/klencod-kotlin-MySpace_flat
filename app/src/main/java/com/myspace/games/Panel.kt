@@ -281,15 +281,35 @@ class Panel(private val s: OverlayService) {
             prefs.edit().putInt("bubble_alpha", it).apply()
             s.showBubble()
         }
-        heading("نسبة التحديث", "تظهر النسب التي تدعمها شاشتك فقط. بعض الأجهزة تتجاهل الطلب.")
+        heading("نسبة تحديث الشاشة", "هاي سرعة الشاشة، مو فريمات اللعبة. فريمات اللعبة تختارها من إعدادات اللعبة نفسها.")
         val rates = Tools.rates(s)
-        if (rates.size < 2) center.addView(s.label("غير متاح: شاشتك بنسبة واحدة"))
-        else add(center, s.tile("تلقائي (إيقاف)", enabled = Shell.ready()) {
-            Restore.undo(s, "peak_refresh_rate") { Restore.undo(s, "min_refresh_rate") }
+        val chosen = if (Restore.changed(s, "peak_refresh_rate")) s.store.prefs.getInt("rate_choice", 0) else 0
+        center.addView(s.label(
+            "الشاشة هسه: ${Math.round(Tools.display(s).refreshRate)}Hz • تدعم: ${rates.joinToString(" و")}", 13f
+        ))
+        if (rates.size < 2) center.addView(s.label("شاشتك بنسبة واحدة، ما تتغير بأي تطبيق"))
+        else add(center, s.tile("تلقائي", active = chosen == 0, enabled = Shell.ready()) {
+            s.store.prefs.edit().putInt("rate_choice", 0).apply()
+            Restore.undo(s, "peak_refresh_rate") { Restore.undo(s, "min_refresh_rate") { build() } }
         })
         if (rates.size >= 2) rates.forEach { rate ->
-            add(center, s.tile("${rate}Hz", enabled = Shell.ready()) {
-                Tools.setRate(s, rate) { s.toast(if (it) "انطلبت ${rate}Hz" else "الجهاز رفض") }
+            add(center, s.tile(if (chosen == rate) "✓ ${rate}Hz" else "${rate}Hz", active = chosen == rate, enabled = Shell.ready()) {
+                Tools.setRate(s, rate) { ok ->
+                    if (!ok) s.toast("الجهاز رفض الأمر")
+                    else {
+                        s.store.prefs.edit().putInt("rate_choice", rate).apply()
+                        build()
+                        // نتأكد إن الشاشة فعلاً تغيرت
+                        s.handler.postDelayed({
+                            val real = Math.round(Tools.display(s).refreshRate)
+                            s.toast(
+                                if (real == rate) "✓ الشاشة صارت ${real}Hz"
+                                else "طلبت ${rate}Hz بس جهازك بقى على ${real}Hz"
+                            )
+                            build()
+                        }, 1500)
+                    }
+                }
             })
         }
     }

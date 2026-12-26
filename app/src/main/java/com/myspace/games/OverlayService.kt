@@ -78,7 +78,7 @@ class OverlayService : Service() {
 
     /** يقيس فقط إذا الشريط أو اللوحة ظاهرين. */
     private fun readFps() {
-        val wanted = !suspended && (hud != null || panel != null)
+        val wanted = !suspended
         if (!wanted) {
             fps = null
             return
@@ -91,7 +91,14 @@ class OverlayService : Service() {
         Shell.run(
             "dumpsys SurfaceFlinger --timestats -dump | grep -E 'layerName|totalFrames|averageFPS'; " +
                 "dumpsys SurfaceFlinger --timestats -clear"
-        ) { ok, out -> fps = if (ok) Fps.parse(out, pkg)?.let { Math.round(it).toInt() } else null }
+        ) { ok, out ->
+            fps = if (ok) Fps.parse(out, pkg)?.let { Math.round(it).toInt() } else null
+            // متوسط متحرك لفريمات اللعبة، يظهر بشاشة التحسين
+            fps?.takeIf { it > 0 }?.let { now ->
+                val old = store.prefs.getInt("fps_$pkg", 0)
+                store.prefs.edit().putInt("fps_$pkg", if (old == 0) now else (old * 3 + now) / 4).apply()
+            }
+        }
     }
 
     private fun stopFps() {
@@ -602,7 +609,8 @@ class OverlayService : Service() {
             if (Shell.ready()) {
                 if (panel != null) readCpu()
                 if (ticks % 3 == 0) watchGame()
-                if (ticks % 2 == 0) readFps()
+                // بدون شريط أو لوحة نقيس أقل حتى نوفر بطارية
+                if (ticks % (if (hud != null || panel != null) 2 else 10) == 0) readFps()
             } else {
                 cpu = null
             }

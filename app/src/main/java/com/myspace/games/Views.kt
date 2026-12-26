@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 
 /** لون الواجهة المختار، يتحدد من الإعدادات. */
 var accentColor = 0xFFE0202A.toInt()
@@ -57,7 +58,10 @@ fun Context.tile(
         it.setCompoundDrawables(null, glyph, null, null)
         it.compoundDrawablePadding = dp(3)
     }
-    it.setOnClickListener { if (enabled) onClick() }
+    it.setOnClickListener {
+        if (enabled) onClick()
+        else Toast.makeText(this, "غير متاح: تأكد إن Shizuku شغال (● خضراء)", Toast.LENGTH_SHORT).show()
+    }
 }
 
 /** أيقونات خطية مرسومة بالكود، على شبكة 24×24. */

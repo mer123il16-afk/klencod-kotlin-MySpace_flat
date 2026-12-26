@@ -22,6 +22,9 @@ fun EngineSection(pkg: String) {
     val busy = remember(pkg) { mutableStateOf(false) }
     val shizuku = Shell.ready()
     val modern = Build.VERSION.SDK_INT >= 33
+    // ما نعرض فريمات أعلى من اللي تدعمه الشاشة
+    val top = remember { Tools.rates(context).lastOrNull() ?: 60 }
+    val options = Boost.FPS.filter { it <= top }
 
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
@@ -35,7 +38,7 @@ fun EngineSection(pkg: String) {
         ) { Text("دقة اللعبة: ${scale.value}%") }
         OutlinedButton(
             enabled = shizuku && modern,
-            onClick = { fps.value = Boost.FPS[(Boost.FPS.indexOf(fps.value) + 1) % Boost.FPS.size] }
+            onClick = { fps.value = options[(options.indexOf(fps.value) + 1) % options.size] }
         ) { Text(if (fps.value == 0) "حد الفريمات: بدون" else "تثبيت الفريمات: ${fps.value}") }
         OutlinedButton(
             enabled = shizuku && modern,

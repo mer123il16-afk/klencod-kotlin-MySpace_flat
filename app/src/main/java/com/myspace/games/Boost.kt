@@ -5,7 +5,7 @@ import android.content.Context
 /** أوامر أندرويد الرسمية للعبة وحدها. ما تلمس ملفاتها. */
 object Boost {
     val SCALES = listOf(100, 90, 80, 70)
-    val FPS = listOf(0, 30, 45, 60, 90)
+    val FPS = listOf(0, 30, 45, 60, 90, 120)
 
     fun overlay(scale: Int, fps: Int): String {
         val parts = mutableListOf("mode=2")
