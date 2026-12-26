@@ -43,13 +43,18 @@ private val YELLOW = Color(0xFFFFF23A)
  */
 @Composable
 fun Splash(firstTime: Boolean, done: () -> Unit) {
-    val clock = remember { Animatable(0f) }
+    // العداد نحسبه من الإطارات: ما ينط إذا الحركة مطفية بالموبايل أو طلعت ورجعت
+    var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val end = if (firstTime) LENGTH + CREDIT else LENGTH
-        clock.animateTo(end, tween((end * 1000).toInt(), easing = LinearEasing))
+        var last = withFrameMillis { it }
+        while (t < end) {
+            val now = withFrameMillis { it }
+            t += (now - last).coerceAtMost(50L) / 1000f
+            last = now
+        }
         done()
     }
-    val t = clock.value
 
     /** جزء من الزمن بين ثانيتين، من 0 إلى 1. */
     fun stage(from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)

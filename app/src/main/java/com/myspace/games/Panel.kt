@@ -166,6 +166,7 @@ class Panel(private val s: OverlayService) {
                 build()
             }
         ))
+        add(rightGrid, s.tile("مركز السحبات", active = true, icon = "gauge") { s.openPulls() })
         add(rightGrid, pair(
             s.tile("إيقاف الكل", icon = "refresh") {
                 s.allOff()

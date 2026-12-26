@@ -1,5 +1,8 @@
 package com.myspace.games
 
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -110,7 +113,7 @@ private fun Root(refresh: Int) {
 private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
     val context = LocalContext.current
     var page by remember {
-        mutableIntStateOf(if (store.prefs.getBoolean("welcomed", false)) 0 else 2)
+        mutableIntStateOf(if (store.prefs.getBoolean("welcomed", false)) 0 else 6)
     }
 
     // إذا بقت الشاشة متغيرة من جلسة سابقة ترجع أول ما يصير Shizuku جاهز
@@ -120,46 +123,60 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
 
     BackHandler(enabled = page != 0) { page = 0 }
 
-    val pages = listOf(
-        "الألعاب" to Icons.Filled.Home,
-        "الجهاز" to Icons.Filled.Info,
-        "الصلاحيات" to Icons.Filled.Build,
-        "الإعدادات" to Icons.Filled.SettingsIcon,
-        "القياسات" to Icons.Filled.Menu
+    val tabs = listOf(
+        "الرئيسية" to 0, "ألعابي" to 1, "التدريب" to 2, "سجلي" to 3,
+        "الأدوات" to 4, "الصلاحيات" to 6, "الإعدادات" to 7
     )
 
-    Column(Modifier.fillMaxSize()) {
-        // شريط علوي صغير حتى تاخذ الأغلفة الشاشة كلها
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Row(Modifier.fillMaxSize()) {
+        // القائمة الجانبية
+        Column(
+            Modifier.width(104.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Z ZONE", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            pages.forEachIndexed { i, (name, icon) ->
-                IconButton(onClick = { page = i }) {
-                    Icon(
-                        icon, contentDescription = name,
-                        tint = if (page == i) MaterialTheme.colorScheme.primary else Color.LightGray
+            Text("Z ZONE", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+            tabs.forEach { (name, id) ->
+                FilledTonalButton(
+                    onClick = { page = id },
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(2.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (page == id) MaterialTheme.colorScheme.primary else Color(0xFF1D1F29),
+                        contentColor = Color.White
                     )
-                }
+                ) { Text(name, fontSize = 13.sp) }
             }
             ShizukuChip(refresh)
-            val battery = remember(refresh, page) { Tools.battery(context) }
-            Text("${battery.level}%", fontSize = 12.sp, color = Color.LightGray)
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
             when (page) {
-                0 -> LibraryScreen(refresh, store) {
+                1 -> LibraryScreen(refresh, store) {
                     toast(context, "امنح صلاحية الظهور فوق التطبيقات أولاً")
-                    page = 2
+                    page = 6
                 }
-                1 -> DeviceScreen()
-                2 -> SetupScreen(refresh) {
+                5 -> DeviceScreen()
+                6 -> SetupScreen(refresh) {
                     store.prefs.edit().putBoolean("welcomed", true).apply()
                     page = 0
                 }
-                4 -> SizesScreen(store)
-                else -> SettingsScreen(store, onThemeChanged)
+                7 -> SettingsScreen(store, onThemeChanged)
+                8 -> SizesScreen(store)
+                9 -> AndroidView(modifier = Modifier.fillMaxSize(), factory = { it.pullsView() })
+                else -> {
+                    // شاشات أندرويد العادية، تنبني من جديد كل ما نفتحها
+                    var version by remember { mutableIntStateOf(0) }
+                    key(page, version) {
+                        AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+                            val go: (Int) -> Unit = { if (it == page) version++ else page = it }
+                            when (page) {
+                                2 -> c.trainScreen()
+                                3 -> c.statsView()
+                                4 -> c.toolsView(go)
+                                else -> c.homeView(go)
+                            }
+                        })
+                    }
+                }
             }
         }
     }

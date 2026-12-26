@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -54,6 +56,8 @@ class OverlayService : Service() {
     val heat = Heat()
     val net = Net()
     private var heatWarned = false
+    private var alarmed = false
+    private var sessionId = 0L
 
     private var bubble: View? = null
     private var crosshair: View? = null
@@ -61,6 +65,7 @@ class OverlayService : Service() {
     private var unsaved = 0L
     private var confirm: View? = null
     private var panel: Panel? = null
+    private var pulls: View? = null
     private var startedAt = 0L
     private var lastBreak = 0L
     private var ticks = 0
@@ -129,6 +134,8 @@ class OverlayService : Service() {
         heat.reset()
         net.reset()
         heatWarned = false
+        alarmed = false
+        sessionId = System.currentTimeMillis()
         accentColor = store.accent()
         pkg = game
         store.startSession(game)
@@ -271,6 +278,12 @@ class OverlayService : Service() {
         val battery = Tools.battery(this)
         session.sample(battery.level, battery.temp, battery.charging)
         heat.add(session.seconds, battery.temp)
+        val danger = battery.temp >= 42 || (battery.level <= 15 && !battery.charging)
+        if (danger && !alarmed && store.prefs.getBoolean("alerts", false)) {
+            alarmed = true
+            beep()
+            toast("تنبيه: حرارة ${battery.temp}° • بطارية ${battery.level}%")
+        }
         val minutes = heat.minutesTo()
         if (!heatWarned && minutes != null && minutes <= 10) {
             heatWarned = true
@@ -283,6 +296,8 @@ class OverlayService : Service() {
         if (pkg.isEmpty() || session.seconds < 60) return
         val text = session.summary(Tools.battery(this).level)
         store.saveReport(pkg, text)
+        val record = Record(sessionId, pkg, session.seconds, session.used, session.maxTemp, session.temps.toList())
+        store.prefs.edit().putString("history", History.add(store.prefs.getString("history", "")!!, record)).apply()
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(
             NotificationChannel("report", "تقرير الجلسة", NotificationManager.IMPORTANCE_LOW)
@@ -297,6 +312,36 @@ class OverlayService : Service() {
                 .setAutoCancel(true)
                 .build()
         )
+    }
+
+    private fun beep() {
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+            tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 600)
+            handler.postDelayed({ tone.release() }, 900)
+        } catch (e: RuntimeException) {
+            // بعض الأجهزة ما تعطي مولد صوت
+        }
+    }
+
+    /** نافذة مركز السحبات فوق اللعبة. */
+    fun openPulls() {
+        closePanel()
+        closePulls()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.background = rounded(DARK, 16, accentColor)
+        box.addView(tile("إغلاق") { closePulls() })
+        box.addView(pullsView(), LinearLayout.LayoutParams(-1, 0, 1f))
+        val p = params(dp(320), WindowManager.LayoutParams.MATCH_PARENT)
+        p.gravity = Gravity.RIGHT
+        wm.addView(box, p)
+        pulls = box
+    }
+
+    fun closePulls() {
+        remove(pulls)
+        pulls = null
     }
 
     private fun openPanel() {
@@ -524,6 +569,7 @@ class OverlayService : Service() {
                 awaySince = SystemClock.elapsedRealtime()
                 stopFps()
                 closePanel()
+                closePulls()
                 bubble?.visibility = View.GONE
                 showCrosshair()
                 showHud()
@@ -623,6 +669,7 @@ class OverlayService : Service() {
         saveReport()
         if (config.dnd) setDnd(false)
         closePanel()
+        closePulls()
         remove(confirm)
         confirm = null
         remove(bubble)
@@ -641,6 +688,7 @@ class OverlayService : Service() {
         running = false
         handler.removeCallbacksAndMessages(null)
         closePanel()
+        closePulls()
         remove(confirm)
         remove(bubble)
         remove(crosshair)

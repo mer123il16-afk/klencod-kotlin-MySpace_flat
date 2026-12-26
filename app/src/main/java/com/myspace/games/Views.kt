@@ -184,11 +184,12 @@ class Crosshair(context: Context, private val shape: Int, private val color: Int
     override fun onDraw(canvas: Canvas) {
         val c = width / 2f
         paint.color = color
-        paint.strokeWidth = context.dp(2).toFloat()
+        val design = context.getSharedPreferences("games", Context.MODE_PRIVATE)
+        paint.strokeWidth = context.dp(design.getInt("cross_thick", 2)).toFloat()
         paint.style = if (shape == 1) Paint.Style.FILL else Paint.Style.STROKE
         when (shape) {
             0 -> {
-                val gap = width * 0.15f
+                val gap = width * design.getInt("cross_gap", 15) / 100f
                 canvas.drawLine(0f, c, c - gap, c, paint)
                 canvas.drawLine(c + gap, c, width.toFloat(), c, paint)
                 canvas.drawLine(c, 0f, c, c - gap, paint)

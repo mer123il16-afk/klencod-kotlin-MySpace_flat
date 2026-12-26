@@ -11,6 +11,7 @@ class Session {
     var charged = false
         private set
     private var last: Int? = null
+    val temps = mutableListOf<Int>()
 
     fun tick() {
         seconds++
@@ -21,6 +22,9 @@ class Session {
         last?.let { if (!charging && level < it) used += it - level }
         last = level
         if (temp > maxTemp) maxTemp = temp
+        temps.add(Math.round(temp).toInt())
+        // الجلسة الطويلة نخفف نقاطها للنص
+        if (temps.size > 120) temps.indices.reversed().forEach { if (it % 2 == 1) temps.removeAt(it) }
     }
 
     /** طلعت من اللعبة: الصرف برة ما ينحسب عليها. */
