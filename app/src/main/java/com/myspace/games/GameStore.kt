@@ -23,8 +23,8 @@ data class GameConfig(
 
 data class Stats(val seconds: Long, val sessions: Int, val lastPlayed: Long, val favorite: Boolean)
 
-val MODE_NAMES = listOf("الأصلي", "16:10", "3:2", "4:3 (آيباد)")
-val MODE_RATIOS = listOf(0.0, 1.6, 1.5, 4.0 / 3)
+val MODE_NAMES = listOf("الأصلي", "16:10", "3:2", "4:3 (آيباد)", "5:4", "قياسي 1", "قياسي 2", "قياسي 3")
+val MODE_RATIOS = listOf(0.0, 1.6, 1.5, 4.0 / 3, 1.25)
 
 val PERF_NAMES = listOf("متوقف", "خفيف 85%", "متوسط 75%", "قوي 60%")
 val PERF_PERCENTS = listOf(100, 85, 75, 60)
@@ -90,6 +90,10 @@ class GameStore(private val context: Context) {
         .putLong("time_$pkg", prefs.getLong("time_$pkg", 0) + seconds)
         .apply()
 
+    fun report(pkg: String): String? = prefs.getString("report_$pkg", null)
+
+    fun saveReport(pkg: String, text: String) = prefs.edit().putString("report_$pkg", text).apply()
+
     fun toggleFavorite(pkg: String) = prefs.edit()
         .putBoolean("fav_$pkg", !prefs.getBoolean("fav_$pkg", false))
         .apply()
@@ -97,6 +101,14 @@ class GameStore(private val context: Context) {
     fun cover(pkg: String): String? = prefs.getString("cover_$pkg", null)
 
     fun setCover(pkg: String, uri: String) = prefs.edit().putString("cover_$pkg", uri).apply()
+
+    fun clearCover(pkg: String) = prefs.edit().remove("cover_$pkg").apply()
+
+    /** ثلاث خانات يعدلها المستخدم: نسبة العرض القصير والطويل. */
+    fun slot(i: Int) = prefs.getInt("slot${i}_s", 100) to prefs.getInt("slot${i}_l", 80 - i * 8)
+
+    fun saveSlot(i: Int, short: Int, long: Int) =
+        prefs.edit().putInt("slot${i}_s", short).putInt("slot${i}_l", long).apply()
 
     fun installedApps(): List<AppInfo> {
         val pm = context.packageManager

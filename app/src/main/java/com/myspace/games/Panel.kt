@@ -2,6 +2,7 @@ package com.myspace.games
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Build
 import android.view.Gravity
@@ -39,7 +40,13 @@ class Panel(private val s: OverlayService) {
 
         val box = column()
         box.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        box.background = s.rounded(DARK, 18)
+        box.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(DARK, (accentColor and 0x00FFFFFF) or 0x55000000, DARK)
+        ).apply {
+            cornerRadius = s.dp(22).toFloat()
+            setStroke(s.dp(1), accentColor)
+        }
         box.setPadding(s.dp(10), s.dp(8), s.dp(10), s.dp(8))
         box.isClickable = true
 
@@ -111,85 +118,62 @@ class Panel(private val s: OverlayService) {
     private fun buildQuick() {
         rightGrid.removeAllViews()
         val shizuku = Shell.ready()
-        fun needs(action: () -> Unit) {
-            if (shizuku) action() else explain("هذا الزر يحتاج Shizuku. فعّله من الشاشة الرئيسية.")
+        if (!shizuku) {
+            rightGrid.addView(s.label("الأزرار الباهتة تحتاج Shizuku", 11f, 0xFFFFCC66.toInt()))
         }
         val dnd = s.config.dnd
         val hud = s.store.prefs.getBoolean("hud", false)
+        val cooling = s.store.prefs.getBoolean("cooling", false)
         add(rightGrid, pair(
+            s.tile("تعزيز", active = s.config.perf != 0, enabled = shizuku, icon = "bolt") {
+                s.boost()
+            },
+            s.tile("تبريد ذكي", active = cooling, enabled = shizuku, icon = "snow") {
+                s.store.prefs.edit().putBoolean("cooling", !cooling).apply()
+                if (cooling) s.coolOff() else s.toast("يشتغل تلقائياً إذا وصلت الحرارة 40°")
+                build()
+            }
+        ))
+        add(rightGrid, pair(
+            s.tile(
+                if (focusAsked) "اضغط للتأكيد" else "تركيز",
+                active = focusAsked, enabled = shizuku, icon = "target"
+            ) {
+                if (focusAsked) {
+                    focusAsked = false
+                    Tools.focus(s, s.pkg) { s.toast(it) }
+                    build()
+                } else {
+                    focusAsked = true
+                    explain("ينهي تطبيقاتك كلها: ما توصلك رسائلها، وتتلغي منبهاتها، لحد ما تفتحها.")
+                }
+            },
             s.tile("منع الإشعارات", active = dnd, icon = "bell") {
                 if (s.setDnd(!dnd)) {
                     s.update(s.config.copy(dnd = !dnd))
                     build()
                 } else explain("امنح صلاحية عدم الإزعاج من الشاشة الرئيسية.")
-            },
-            s.tile("شريط القراءات", active = hud, icon = "gauge") {
-                s.store.prefs.edit().putBoolean("hud", !hud).apply()
-                s.showHud()
-                build()
             }
         ))
         add(rightGrid, pair(
-            s.tile("لقطة شاشة", enabled = shizuku, icon = "camera") { s.screenshot() },
-            s.tile(
-                if (s.recording) "أوقف التسجيل" else "تسجيل",
-                active = s.recording, enabled = shizuku, icon = "record"
-            ) { s.toggleRecording() }
-        ))
-        add(rightGrid, pair(
-            s.tile(
-                "قفل التدوير",
-                active = Restore.changed(s, "accelerometer_rotation"), icon = "lock"
-            ) { needs { flip("accelerometer_rotation") } },
-            s.tile(
-                "سطوع يدوي",
-                active = Restore.changed(s, "screen_brightness_mode"), icon = "sun"
-            ) { needs { flip("screen_brightness_mode") } }
-        ))
-        add(rightGrid, pair(
-            s.tile("تنظيف الخلفية", enabled = shizuku, icon = "broom") {
-                Tools.clean(s) { s.toast(it) }
+            s.tile("عداد FPS", active = hud, icon = "gauge") {
+                s.store.prefs.edit().putBoolean("hud", !hud).apply()
+                s.showHud()
+                build()
             },
-            s.tile("علامة التصويب", active = s.config.crosshair, icon = "target") {
+            s.tile("التصويب", active = s.config.crosshair, icon = "target") {
                 s.update(s.config.copy(crosshair = !s.config.crosshair))
                 build()
             }
         ))
         add(rightGrid, pair(
-            s.tile("استرجاع الشاشة", icon = "refresh") {
-                Restore.all(s) { s.toast(if (it) "رجعت الشاشة" else "فشل الاسترجاع") }
-                s.update(s.config.copy(mode = 0, perf = 0))
+            s.tile("إيقاف الكل", icon = "refresh") {
+                s.allOff()
                 build()
             },
-            s.tile("إغلاق الدائرة", icon = "power") { s.finish() }
+            s.tile("إغلاق", icon = "power") { s.finish() }
         ))
-        add(rightGrid, s.tile(
-            if (focusAsked) "اضغط مرة ثانية للتأكيد" else "🎯 وضع التركيز",
-            active = focusAsked, enabled = shizuku
-        ) {
-            if (focusAsked) {
-                focusAsked = false
-                Tools.focus(s, s.pkg) { s.toast(it) }
-                build()
-            } else {
-                focusAsked = true
-                explain("ينهي تطبيقاتك كلها: ما توصلك رسائلها، وتتلغي منبهاتها، لحد ما تفتحها.")
-            }
-        })
-        add(rightGrid, s.tile("⛔ إيقاف كل الميزات") {
-            s.allOff()
-            build()
-        })
         volume()
-    }
-
-    /** ضغطة تشغل الإعداد وضغطة ثانية ترجعه. */
-    private fun flip(key: String) {
-        if (Restore.changed(s, key)) Restore.undo(s, key) { build() }
-        else Restore.setting(s, key, "0") { ok, out ->
-            if (!ok) s.toast(out)
-            build()
-        }
     }
 
     private fun volume() {
@@ -276,11 +260,13 @@ class Panel(private val s: OverlayService) {
         val battery = Tools.battery(s)
         val pingText = s.ping?.let { "$it ms" } ?: "--"
         return "البطارية: ${battery.level}% • ${battery.temp}°C\n" +
-            "وقت اللعب: ${s.playMinutes()} دقيقة\n" +
+            "هاي الجلسة:\n${s.session.summary(battery.level)}\n" +
             "تحديث الشاشة: ${rate}Hz\n" +
             "البنج (إلى 1.1.1.1، مو سيرفر اللعبة): $pingText\n" +
+            "الشبكة: ${s.net.verdict() ?: "دا أقيس..."}\n" +
+            "السخونة: ${s.heat.minutesTo()?.let { "توصل 42° بعد $it دقيقة تقريباً" } ?: "ماكو ارتفاع واضح"}\n" +
             "المعالج: ${s.cpu?.let { "$it%" } ?: "غير متاح"}\n" +
-            "FPS اللعبة: غير متاح، أندرويد ما يعطي قراءة موثوقة بكل الأجهزة"
+            "FPS اللعبة: ${s.fps ?: "-- (يحتاج Shizuku، وما يشتغل بكل الأجهزة)"}"
     }
 
     private fun settingsTab() {

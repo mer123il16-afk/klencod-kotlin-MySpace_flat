@@ -207,6 +207,11 @@ fun LibraryScreen(refresh: Int, store: GameStore, onNeedPermission: () -> Unit) 
                             coverFor = current.pkg
                             chooseCover.launch(arrayOf("image/*"))
                         }) { Text("تغيير الغلاف") }
+                        if (store.cover(current.pkg) != null) {
+                            TextButton(onClick = { store.clearCover(current.pkg); version++ }) {
+                                Text("الغلاف الأصلي")
+                            }
+                        }
                         IconButton(onClick = { store.toggleFavorite(current.pkg); version++ }) {
                             Icon(
                                 Icons.Filled.Star, contentDescription = "المفضلة",
@@ -270,6 +275,22 @@ private fun GameDialog(game: AppInfo, store: GameStore, onClose: () -> Unit, onR
                         config = config.copy(dnd = false, maxHz = false, clean = false, mode = 0, perf = 0, focus = false)
                     }) { Text("الوضع العادي") }
                 }
+                val context = LocalContext.current
+                val warnings = remember {
+                    val battery = Tools.battery(context)
+                    val disk = Tools.storage()
+                    Ready.check(
+                        battery.level, battery.charging, battery.temp,
+                        Tools.memory(context).percent, (disk.total - disk.used) / 1_073_741_824.0
+                    )
+                }
+                if (warnings.isEmpty()) Text("✓ الموبايل جاهز للعب", color = Color(0xFF17A96B))
+                else warnings.forEach { Text("⚠ $it", color = Color(0xFFF2771A), fontSize = 13.sp) }
+                store.report(game.pkg)?.let {
+                    Text("آخر جلسة", fontSize = 14.sp)
+                    Text(it, color = Color.Gray, fontSize = 12.sp)
+                }
+                EngineSection(game.pkg)
                 Toggle("منع الإشعارات", config.dnd) { config = config.copy(dnd = it) }
                 Toggle("أعلى نسبة تحديث (Shizuku)", config.maxHz) { config = config.copy(maxHz = it) }
                 Toggle("تنظيف الخلفية عند التشغيل (Shizuku)", config.clean) {

@@ -52,7 +52,8 @@ fun Context.tile(
     it.alpha = if (enabled) 1f else 0.4f
     if (icon != null) {
         val glyph = Glyph(icon, dp(2).toFloat())
-        glyph.setBounds(0, 0, dp(22), dp(22))
+        glyph.tint(if (active) Color.WHITE else accentColor)
+        glyph.setBounds(0, 0, dp(26), dp(26))
         it.setCompoundDrawables(null, glyph, null, null)
         it.compoundDrawablePadding = dp(3)
     }
@@ -64,6 +65,10 @@ class Glyph(private val kind: String, private val stroke: Float) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         strokeCap = Paint.Cap.ROUND
+    }
+
+    fun tint(color: Int) {
+        paint.color = color
     }
 
     override fun draw(canvas: Canvas) {
@@ -88,6 +93,11 @@ class Glyph(private val kind: String, private val stroke: Float) : Drawable() {
         canvas.save()
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         when (kind) {
+            "bolt" -> { line(14, 2, 5, 13); line(5, 13, 12, 13); line(12, 13, 10, 22); line(10, 22, 19, 10); line(19, 10, 12, 10); line(12, 10, 14, 2) }
+            "snow" -> {
+                line(12, 2, 12, 22); line(3, 7, 21, 17); line(3, 17, 21, 7)
+                line(9, 4, 12, 7); line(15, 4, 12, 7); line(9, 20, 12, 17); line(15, 20, 12, 17)
+            }
             "bell" -> { box(7, 6, 17, 17); line(4, 17, 20, 17); line(10, 21, 14, 21) }
             "refresh" -> { arc(30f, 280f); line(17, 3, 18, 8); line(18, 8, 13, 9) }
             "camera" -> { box(3, 7, 21, 19); circle(12, 13, 4); line(8, 4, 12, 4) }

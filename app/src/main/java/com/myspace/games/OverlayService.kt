@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -47,6 +48,12 @@ class OverlayService : Service() {
     private var suspended = false
     private var seenGame = false
     private var away = 0
+    private var awaySince = 0L
+    var session = Session()
+        private set
+    val heat = Heat()
+    val net = Net()
+    private var heatWarned = false
 
     private var bubble: View? = null
     private var crosshair: View? = null
@@ -61,7 +68,33 @@ class OverlayService : Service() {
 
     var cpu: Int? = null
     var ping: Int? = null
-    var recording = false
+    var fps: Int? = null
+    private var counting = false
+
+    /** يقيس فقط إذا الشريط أو اللوحة ظاهرين. */
+    private fun readFps() {
+        val wanted = !suspended && (hud != null || panel != null)
+        if (!wanted) {
+            fps = null
+            return
+        }
+        if (!counting) {
+            counting = true
+            Shell.run("dumpsys SurfaceFlinger --timestats -enable -clear")
+            return
+        }
+        Shell.run(
+            "dumpsys SurfaceFlinger --timestats -dump | grep -E 'layerName|totalFrames|averageFPS'; " +
+                "dumpsys SurfaceFlinger --timestats -clear"
+        ) { ok, out -> fps = if (ok) Fps.parse(out, pkg)?.let { Math.round(it).toInt() } else null }
+    }
+
+    private fun stopFps() {
+        fps = null
+        if (!counting) return
+        counting = false
+        Shell.run("dumpsys SurfaceFlinger --timestats -disable -clear")
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -91,6 +124,11 @@ class OverlayService : Service() {
 
     private fun start(game: String) {
         flushTime()
+        saveReport()
+        session = Session()
+        heat.reset()
+        net.reset()
+        heatWarned = false
         accentColor = store.accent()
         pkg = game
         store.startSession(game)
@@ -220,13 +258,45 @@ class OverlayService : Service() {
     private fun hudText(): String {
         val battery = Tools.battery(this)
         val pingText = ping?.let { "${it}ms" } ?: "--"
-        return "RAM ${Tools.memory(this).percent}%  •  ${battery.temp}°  •  " +
+        return "FPS ${fps ?: "--"}  •  RAM ${Tools.memory(this).percent}%  •  ${battery.temp}°  •  " +
             "$pingText  •  ${Math.round(Tools.display(this).refreshRate)}Hz"
     }
 
     private fun flushTime() {
         if (pkg.isNotEmpty() && unsaved > 0) store.addTime(pkg, unsaved)
         unsaved = 0
+    }
+
+    private fun sampleBattery() {
+        val battery = Tools.battery(this)
+        session.sample(battery.level, battery.temp, battery.charging)
+        heat.add(session.seconds, battery.temp)
+        val minutes = heat.minutesTo()
+        if (!heatWarned && minutes != null && minutes <= 10) {
+            heatWarned = true
+            toast("الموبايل دا يسخن: تقريباً بعد $minutes دقيقة يوصل 42°")
+        }
+    }
+
+    /** يحفظ تقرير الجلسة للعبة ويطلعه بإشعار. أقل من دقيقة ما يستاهل. */
+    private fun saveReport() {
+        if (pkg.isEmpty() || session.seconds < 60) return
+        val text = session.summary(Tools.battery(this).level)
+        store.saveReport(pkg, text)
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel("report", "تقرير الجلسة", NotificationManager.IMPORTANCE_LOW)
+        )
+        manager.notify(
+            3,
+            Notification.Builder(this, "report")
+                .setSmallIcon(android.R.drawable.ic_menu_info_details)
+                .setContentTitle("تقرير الجلسة")
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentText(text.replace('\n', ' '))
+                .setAutoCancel(true)
+                .build()
+        )
     }
 
     private fun openPanel() {
@@ -269,7 +339,11 @@ class OverlayService : Service() {
             return
         }
         withPhysical { physical, dpi ->
-            val shaped = if (mode == 0) physical else Screen.preset(physical, MODE_RATIOS[mode])
+            val shaped = when {
+                mode == 0 -> physical
+                mode < MODE_RATIOS.size -> Screen.preset(physical, MODE_RATIOS[mode])
+                else -> store.slot(mode - MODE_RATIOS.size).let { Screen.custom(physical, it.first, it.second) }
+            }
             val percent = PERF_PERCENTS[perf]
             val density = if (perf == 0) null else dpi * percent / 100
             tryScreen(Screen.scale(shaped, percent), density) {
@@ -284,7 +358,8 @@ class OverlayService : Service() {
         remove(confirm)
         confirm = null
         kept = null
-        if (recording) toggleRecording()
+        cooling = false
+        store.prefs.edit().putBoolean("cooling", false).apply()
         setDnd(false)
         store.prefs.edit().putBoolean("hud", false).apply()
         showHud()
@@ -359,39 +434,43 @@ class OverlayService : Service() {
         return true
     }
 
-    fun screenshot() {
-        closePanel()
-        bubble?.visibility = View.GONE
-        hud?.visibility = View.GONE
-        val file = "/sdcard/Pictures/MySpace_${System.currentTimeMillis()}.png"
-        handler.postDelayed({
-            Shell.run("screencap -p $file") { ok, out ->
-                bubble?.visibility = View.VISIBLE
-                hud?.visibility = View.VISIBLE
-                if (ok) scan(file)
-                toast(if (ok) "انحفظت اللقطة بمجلد Pictures" else "فشلت اللقطة: $out")
-            }
-        }, 400)
-    }
+    /** يقلل مصدر الحرارة: نسبة تحديث 60 وسطوع أقل، ويرجعها من يبرد الجهاز. */
+    private var cooling = false
 
-    fun toggleRecording() {
-        closePanel()
-        if (recording) {
-            recording = false
-            Shell.run("pkill -2 screenrecord") { _, _ -> toast("انحفظ التسجيل بمجلد Movies") }
-        } else {
-            recording = true
-            val file = "/sdcard/Movies/MySpace_${System.currentTimeMillis()}.mp4"
-            Shell.run("mkdir -p /sdcard/Movies; screenrecord $file >/dev/null 2>&1 &") { ok, out ->
-                if (!ok) recording = false
-                toast(if (ok) "بدأ التسجيل (بدون صوت، أقصاه 3 دقائق)" else "فشل: $out")
+    private fun coolCheck() {
+        if (!Shell.ready()) return
+        val on = !suspended && store.prefs.getBoolean("cooling", false)
+        val temp = Tools.battery(this).temp
+        if (on && !cooling && temp >= 40) {
+            cooling = true
+            val brightness = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            Tools.setRate(this, 60)
+            Restore.setting(this, "screen_brightness_mode", "0") { _, _ ->
+                Restore.setting(this, "screen_brightness", "${brightness * 6 / 10}")
             }
-            handler.postDelayed({ recording = false }, 180_000)
+            toast("الحرارة $temp°: اشتغل التبريد الذكي")
+        } else if (cooling && (!on || temp <= 37)) {
+            coolOff()
         }
     }
 
-    private fun scan(file: String) =
-        Shell.run("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$file")
+    fun coolOff() {
+        if (!cooling) return
+        cooling = false
+        Restore.undo(this, "screen_brightness") { Restore.undo(this, "screen_brightness_mode") }
+        Restore.undo(this, "peak_refresh_rate") {
+            Restore.undo(this, "min_refresh_rate") {
+                if (config.maxHz && !suspended) Tools.rates(this).lastOrNull()?.let { Tools.setRate(this, it) }
+            }
+        }
+    }
+
+    /** تعزيز بضغطة: دقة 75% وتنظيف الخلفية. */
+    fun boost() {
+        val on = config.perf == 0
+        if (on) Tools.clean(this) { toast(it) }
+        applyScreen(config.mode, if (on) 2 else 0)
+    }
 
     // ---------- القراءات ----------
 
@@ -437,15 +516,25 @@ class OverlayService : Service() {
                     showCrosshair()
                     showHud()
                     if (config.dnd) setDnd(true)
+                    if (config.maxHz) Tools.rates(this).lastOrNull()?.let { Tools.setRate(this, it) }
                     kept?.let { (size, density) -> Restore.apply(this, size, density) { _, _ -> } }
                 }
             } else if (seenGame && !suspended && ++away >= 2) {
                 suspended = true
+                awaySince = SystemClock.elapsedRealtime()
+                stopFps()
                 closePanel()
                 bubble?.visibility = View.GONE
                 showCrosshair()
                 showHud()
                 flushTime()
+                saveReport()
+                session.pause()
+                heat.reset()
+                net.reset()
+                coolOff()
+                // نسبة التحديث العالية تصرف بطارية، فما تبقى خارج اللعبة
+                Restore.undo(this, "peak_refresh_rate") { Restore.undo(this, "min_refresh_rate") }
                 Restore.screen(this)
                 if (config.dnd) setDnd(false)
             }
@@ -454,24 +543,44 @@ class OverlayService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
+            if (suspended) {
+                // خارج اللعبة: بس نراقب رجوعك، بدون قياسات ولا بنج
+                if (Idle.shouldStop(suspended, SystemClock.elapsedRealtime() - awaySince)) {
+                    finish()
+                    return
+                }
+                if (Shell.ready()) watchGame()
+                handler.postDelayed(this, Idle.tickDelay(true))
+                return
+            }
             if (Shell.ready()) {
-                readCpu()
+                if (panel != null) readCpu()
                 if (ticks % 3 == 0) watchGame()
+                if (ticks % 2 == 0) readFps()
             } else {
                 cpu = null
             }
+            // القراءة بعد 4 ثواني من إرسال البنج، ومهلته ثانية ونص
             if (ticks % 5 == 0) readPing()
+            if (ticks % 5 == 4) {
+                val before = net.verdict()
+                net.add(ping)
+                if (before != "متقطع" && net.verdict() == "متقطع") toast("النت دا يتقطع")
+            }
             val minutes = store.prefs.getInt("break_minutes", 45)
             if (minutes > 0 && SystemClock.elapsedRealtime() - lastBreak >= minutes * 60000L) {
                 lastBreak = SystemClock.elapsedRealtime()
                 toast("صارلك $minutes دقيقة تلعب، خذ استراحة")
             }
-            if (!suspended) unsaved++
+            unsaved++
+            session.tick()
+            if (ticks % 10 == 0) sampleBattery()
             if (unsaved >= 10) flushTime()
             hud?.text = hudText()
+            if (ticks % 10 == 0) coolCheck()
             panel?.refresh()
             ticks++
-            handler.postDelayed(this, 1000)
+            handler.postDelayed(this, Idle.tickDelay(false))
         }
     }
 
@@ -494,7 +603,7 @@ class OverlayService : Service() {
         ).build()
         val notification = Notification.Builder(this, "session")
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("مساحة ألعابي تشتغل")
+            .setContentTitle("Z ZONE تشتغل")
             .addAction(action("restore", "استرجاع الشاشة"))
             .addAction(action("stop", "إيقاف"))
             .build()
@@ -506,10 +615,12 @@ class OverlayService : Service() {
     }
 
     fun finish() {
+        stopFps()
         handler.removeCallbacks(tick)
         handler.removeCallbacks(revert)
         flushTime()
-        if (recording) toggleRecording()
+        if (!suspended) sampleBattery()
+        saveReport()
         if (config.dnd) setDnd(false)
         closePanel()
         remove(confirm)

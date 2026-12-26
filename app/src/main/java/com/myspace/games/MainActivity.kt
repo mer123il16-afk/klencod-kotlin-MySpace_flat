@@ -13,9 +13,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings as SettingsIcon
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,6 +70,8 @@ private fun Root(refresh: Int) {
     val store = remember { GameStore(context) }
     var accent by remember { mutableIntStateOf(store.accent()) }
     accentColor = accent
+    var glowLevel by remember { mutableIntStateOf(store.prefs.getInt("glow", 1)) }
+    var filter by remember { mutableIntStateOf(store.prefs.getInt("filter", 0)) }
 
     val colors = darkColorScheme(
         primary = Color(accent),
@@ -80,11 +84,22 @@ private fun Root(refresh: Int) {
     MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Surface(Modifier.fillMaxSize()) {
-                val glow = Brush.linearGradient(
-                    listOf(Color(accent).copy(alpha = 0.22f), Color.Transparent, Color.Transparent)
-                )
-                Box(Modifier.background(glow).safeDrawingPadding()) {
-                    App(refresh, store) { accent = store.accent() }
+                Box(Modifier.fillMaxSize().appFilter(filter, Color(accent))) {
+                    var splash by rememberSaveable { mutableStateOf(true) }
+                    // المقدمة سودة كاملة، والخلفية تطلع بعدها
+                    if (!splash) Backdrop(Color(accent), glowLevel)
+                    Box(Modifier.fillMaxSize().background(if (splash) Color.Black else Color.Transparent).safeDrawingPadding()) {
+                    val firstTime = remember { !store.prefs.getBoolean("intro_seen", false) }
+                    if (splash) Splash(firstTime) {
+                        store.prefs.edit().putBoolean("intro_seen", true).apply()
+                        splash = false
+                    }
+                    else App(refresh, store) {
+                        accent = store.accent()
+                        glowLevel = store.prefs.getInt("glow", 1)
+                        filter = store.prefs.getInt("filter", 0)
+                    }
+                    }
                 }
             }
         }
@@ -109,7 +124,8 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
         "الألعاب" to Icons.Filled.Home,
         "الجهاز" to Icons.Filled.Info,
         "الصلاحيات" to Icons.Filled.Build,
-        "الإعدادات" to Icons.Filled.SettingsIcon
+        "الإعدادات" to Icons.Filled.SettingsIcon,
+        "القياسات" to Icons.Filled.Menu
     )
 
     Column(Modifier.fillMaxSize()) {
@@ -118,7 +134,7 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("مساحة ألعابي", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Text("Z ZONE", Modifier.weight(1f), fontWeight = FontWeight.Bold)
             pages.forEachIndexed { i, (name, icon) ->
                 IconButton(onClick = { page = i }) {
                     Icon(
@@ -127,6 +143,7 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
                     )
                 }
             }
+            ShizukuChip(refresh)
             val battery = remember(refresh, page) { Tools.battery(context) }
             Text("${battery.level}%", fontSize = 12.sp, color = Color.LightGray)
         }
@@ -141,9 +158,32 @@ private fun App(refresh: Int, store: GameStore, onThemeChanged: () -> Unit) {
                     store.prefs.edit().putBoolean("welcomed", true).apply()
                     page = 0
                 }
+                4 -> SizesScreen(store)
                 else -> SettingsScreen(store, onThemeChanged)
             }
         }
+    }
+}
+
+/** حالة Shizuku بالشريط العلوي، والضغط يشغل أو يطلب السماح. */
+@Composable
+private fun ShizukuChip(refresh: Int) {
+    val context = LocalContext.current
+    val ready = remember(refresh) { Shell.ready() }
+    TextButton(onClick = {
+        if (ready) toast(context, "Shizuku شغال")
+        else if (Shell.running()) Shell.requestPermission()
+        else {
+            val app = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+            if (app != null) context.startActivity(app)
+            else toast(context, "نزّل Shizuku أولاً من Google Play")
+        }
+    }) {
+        Text(
+            if (ready) "● Shizuku" else "○ شغّل Shizuku",
+            color = if (ready) Color(0xFF55CC77) else Color(0xFFFFCC66),
+            fontSize = 12.sp
+        )
     }
 }
 

@@ -2,6 +2,7 @@ package com.myspace.games
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,7 +32,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DeviceScreen() {
@@ -98,6 +104,19 @@ fun SettingsScreen(store: GameStore, onThemeChanged: () -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         Text("الإعدادات", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        var glow by remember { mutableIntStateOf(prefs.getInt("glow", 1)) }
+        var filter by remember { mutableIntStateOf(prefs.getInt("filter", 0)) }
+        OutlinedButton(onClick = {
+            glow = (glow + 1) % GLOW_NAMES.size
+            prefs.edit().putInt("glow", glow).apply()
+            onThemeChanged()
+        }) { Text("إضاءة التطبيق: ${GLOW_NAMES[glow]}") }
+        OutlinedButton(onClick = {
+            filter = (filter + 1) % FILTER_NAMES.size
+            prefs.edit().putInt("filter", filter).apply()
+            onThemeChanged()
+        }) { Text("فلتر الواجهة: ${FILTER_NAMES[filter]}") }
+        Text("داخل التطبيق فقط. الإضاءة القوية المتحركة تصرف بطارية أكثر شوية.", fontSize = 12.sp)
         Text("لون الواجهة")
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
             ACCENTS.forEachIndexed { i, color ->
@@ -124,11 +143,51 @@ fun SettingsScreen(store: GameStore, onThemeChanged: () -> Unit) {
             advanced = it
             prefs.edit().putBoolean("advanced", it).apply()
         }
+        WallpaperCard()
         KeepList(store)
         TextButton(onClick = {
             breaks = when (breaks) { 0 -> 30; 30 -> 45; 45 -> 60; else -> 0 }
             prefs.edit().putInt("break_minutes", breaks).apply()
         }) { Text(if (breaks == 0) "تذكير الاستراحة: متوقف" else "تذكير الاستراحة: كل $breaks دقيقة") }
+    }
+}
+
+@Composable
+private fun WallpaperCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun change(done: String, action: (WallpaperManager) -> Unit) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    action(WallpaperManager.getInstance(context))
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            toast(context, if (ok) done else "ما كدرت أغير الخلفية")
+        }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) change("تغيرت خلفية الموبايل") { manager ->
+            context.contentResolver.openInputStream(uri)!!.use { manager.setStream(it) }
+        }
+    }
+    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text("خلفية الموبايل", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "خلفيتك الحالية ما أكدر أحفظها. زر الأصلية يرجع خلفية الشركة.",
+                color = Color.Gray, fontSize = 12.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { pick.launch("image/*") }) { Text("اختار صورة") }
+                OutlinedButton(onClick = { change("رجعت الخلفية الأصلية") { it.clear() } }) {
+                    Text("الأصلية")
+                }
+            }
+        }
     }
 }
 
@@ -207,7 +266,7 @@ fun SetupScreen(refresh: Int, onDone: () -> Unit) {
         }
         Step(
             "Shizuku",
-            "للمنظور واللقطة والتسجيل والتنظيف. مجاني وبدون روت:\n" +
+            "للمنظور ووضع السلاسة والتبريد والتركيز وعداد FPS. مجاني وبدون روت:\n" +
                 "1. نزّل Shizuku من Google Play.\n" +
                 "2. فعّل خيارات المطور (اضغط رقم الإصدار 7 مرات).\n" +
                 "3. فعّل التصحيح اللاسلكي (أندرويد 11+).\n" +
